@@ -32,6 +32,7 @@ input,textarea,select{width:100%;background:#0b1220;color:var(--tx);border:1px s
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.acts{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}.acts .btn{flex:1}
 .empty{text-align:center;color:var(--mut);padding:40px 20px}.cal{padding:0 18px;display:grid;gap:6px}
 .ci{display:flex;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px}
+.opt{display:flex;gap:10px;align-items:center;font-size:16px;color:var(--tx);padding:10px 0;margin:0}.opt input{width:20px;height:20px;flex:none}
 .sort{padding:0 18px 4px}.sort select{width:auto;padding:6px 10px;font-size:14px}
 </style></head><body>
 <header><h1>CardVault</h1><button class="btn ghost" style="padding:8px 12px" onclick="openMenu()">Backup</button></header>
@@ -57,6 +58,16 @@ input,textarea,select{width:100%;background:#0b1220;color:var(--tx);border:1px s
 <div class="acts"><button class="btn ghost" value="cancel" formnovalidate>Cancel</button><button class="btn danger" id="del" type="button" onclick="removeCard()">Delete</button><button class="btn" value="ok">Save</button></div>
 </form></dialog>
 
+<dialog id="pay"><form id="pf" onsubmit="confirmPay(event)" novalidate>
+<h3 style="margin:0" id="pt"></h3><p id="pinfo" style="color:var(--mut);font-size:14px"></p>
+<p style="margin:0 0 8px">How much did you pay?</p>
+<label class="opt"><input type="radio" name="kind" value="min" onchange="payKind()"><span id="pmin"></span></label>
+<label class="opt"><input type="radio" name="kind" value="other" onchange="payKind()"><span>A different amount</span></label>
+<div id="pamtw"><label>Amount paid ($)</label><input name="amt" type="number" step="0.01" min="0.01" inputmode="decimal"></div>
+<div id="perr" style="color:#fca5a5;font-size:13px;margin-top:6px"></div>
+<div class="acts"><button class="btn ghost" type="button" onclick="pay.close()">Cancel</button><button class="btn">Confirm payment</button></div>
+</form></dialog>
+
 <dialog id="menu"><h3 style="margin-top:0">Backup & restore</h3>
 <p style="color:var(--mut);font-size:14px">Your data is stored only on this device. Export a backup file now and then (save it to Files or iCloud Drive).</p>
 <div class="acts"><button class="btn" onclick="exp()">Export backup</button><label class="btn ghost" style="margin:0;text-align:center;color:var(--tx);font-size:15px">Import<input type="file" accept=".json" hidden onchange="imp(this)"></label></div>
@@ -69,21 +80,20 @@ const $=s=>document.querySelector(s),f=$('#f'),dlg=$('#dlg'),menu=$('#menu');
 const money=n=>'$'+(+n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(cards))}catch(e){alert('Could not save on this device.')}render()};
 const today=()=>{const d=new Date();d.setHours(0,0,0,0);return d};
-function nextDue(c){if(!c.dueDay)return null;const t=today();let d=new Date(t.getFullYear(),t.getMonth(),1);
- const fit=(y,m)=>new Date(y,m,Math.min(+c.dueDay,new Date(y,m+1,0).getDate()));
- let x=fit(t.getFullYear(),t.getMonth());
- const paid=c.lastPaid?new Date(c.lastPaid+'T00:00'):null;
- if(x<t||(paid&&paid>=new Date(x.getTime()-25*864e5)))x=fit(t.getFullYear(),t.getMonth()+1);return x}
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function nextDue(c){if(!c.dueDay)return null;const t=today(),fit=m=>{const y=t.getFullYear();return new Date(y,m,Math.min(+c.dueDay,new Date(y,m+1,0).getDate()))};
+ let m=t.getMonth(),x=fit(m);while(x<t||(c.paidThrough&&iso(x).slice(0,7)<=c.paidThrough.slice(0,7)))x=fit(++m);return x}
+const isPaid=c=>c.paidThrough?c.paidThrough>=iso(today()):(!c.dueDay&&(c.lastPaid||'').slice(0,7)===iso(today()).slice(0,7));
 const days=d=>Math.round((d-today())/864e5);
 const effApr=c=>c.promoApr!==''&&c.promoApr!=null&&c.promoEnd&&new Date(c.promoEnd+'T00:00')>=today()?+c.promoApr:+c.apr||0;
 function render(){
  const bal=cards.reduce((s,c)=>s+(+c.balance||0),0),lim=cards.reduce((s,c)=>s+(+c.limit||0),0),u=lim?bal/lim*100:0;
- const mins=cards.reduce((s,c)=>s+(+c.min||0),0),int=cards.reduce((s,c)=>s+(+c.balance||0)*effApr(c)/100/12,0);
+ const mins=cards.reduce((s,c)=>s+(isPaid(c)?0:Math.min(+c.min||0,+c.balance||0)),0),int=cards.reduce((s,c)=>s+(+c.balance||0)*effApr(c)/100/12,0);
  $('#kpis').innerHTML=`<div class="k"><small>Total balance</small><b>${money(bal)}</b></div>
  <div class="k"><small>Utilization</small><b style="color:${u>30?'var(--warn)':'var(--acc)'}">${u.toFixed(1)}%</b><div class="bar"><i style="width:${Math.min(u,100)}%;background:${u>30?'var(--warn)':'var(--acc)'}"></i></div><small>${money(lim-bal)} available</small></div>
- <div class="k"><small>Minimums this cycle</small><b>${money(mins)}</b></div><div class="k"><small>Est. interest / month</small><b style="color:${int>0?'var(--bad)':'inherit'}">${money(int)}</b></div>`;
- const due=cards.map((c,i)=>({c,i,d:nextDue(c)})).filter(x=>x.d).sort((a,b)=>a.d-b.d);
- $('#cal').innerHTML=due.length?due.slice(0,6).map(x=>{const n=days(x.d);return`<div class="ci"><span>${esc(x.c.name)}</span><span style="color:${n<=5?'#fbbf24':'var(--mut)'}">${x.d.toLocaleDateString(undefined,{month:'short',day:'numeric'})} · ${n===0?'today':n+'d'}${+x.c.min?' · min '+money(x.c.min):''}</span></div>`}).join(''):'<div class="ci" style="color:var(--mut)">Add due dates to see your schedule</div>';
+ <div class="k"><small>Minimums still due</small><b>${money(mins)}</b></div><div class="k"><small>Est. interest / month</small><b style="color:${int>0?'var(--bad)':'inherit'}">${money(int)}</b></div>`;
+ const due=cards.map((c,i)=>({c,i,d:nextDue(c)})).filter(x=>x.d).sort((a,b)=>isPaid(a.c)-isPaid(b.c)||(isPaid(a.c)?(a.c.paidAt||0)-(b.c.paidAt||0):a.d-b.d));
+ $('#cal').innerHTML=due.length?due.map(x=>{const n=days(x.d);return`<div class="ci"><span>${esc(x.c.name)}${isPaid(x.c)?' <span style="color:var(--acc)">✓ Paid</span>':''}</span><span style="color:${n<=5&&!isPaid(x.c)?'#fbbf24':'var(--mut)'}">${x.d.toLocaleDateString(undefined,{month:'short',day:'numeric'})} · ${n===0?'today':n+'d'}${+x.c.min&&!isPaid(x.c)?' · min '+money(x.c.min):''}</span></div>`}).join(''):'<div class="ci" style="color:var(--mut)">Add due dates to see your schedule</div>';
  const s=$('#sort').value,arr=cards.map((c,i)=>({c,i}));
  const k={due:x=>(nextDue(x.c)||9e15)*1,apr:x=>-effApr(x.c),bal:x=>-(+x.c.balance||0),util:x=>-((+x.c.balance||0)/(+x.c.limit||1))}[s];arr.sort((a,b)=>k(a)-k(b));
  $('#list').innerHTML=arr.length?arr.map(({c,i})=>{const d=nextDue(c),n=d?days(d):null,ut=c.limit?(c.balance||0)/c.limit*100:0;
@@ -95,14 +105,27 @@ function render(){
   ${d?`<span class="tag ${n<=5?'due':''}">Due ${d.toLocaleDateString(undefined,{month:'short',day:'numeric'})}</span>`:''}${c.min?`<span class="tag">Min ${money(c.min)}</span>`:''}
   ${c.closeDay?`<span class="tag">Closes ${esc(c.closeDay)}th</span>`:''}${c.autopay?`<span class="tag">Autopay: ${esc(c.autopay)}</span>`:''}${+c.fee?`<span class="tag">AF ${money(c.fee)}</span>`:''}</div>
   ${c.perks?`<div class="perks">${esc(c.perks)}</div>`:''}
-  ${d?`<div class="acts" style="margin-top:10px"><button class="btn ghost" style="padding:8px;font-size:13px" onclick="event.stopPropagation();markPaid(${i})">Mark this month paid</button></div>`:''}</div>`}).join('')
+  ${d||+c.balance>0?`<div class="acts" style="margin-top:10px"><button class="btn ghost" style="padding:8px;font-size:13px" onclick="event.stopPropagation();markPaid(${i})">${isPaid(c)?'✓ Paid · add another payment':'Mark this month paid'}</button></div>`:''}</div>`}).join('')
   :'<div class="empty">No cards yet.<br>Tap “+ Add card” to start.</div>'}
 function esc(s){return String(s??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]))}
 function edit(i){cur=i??null;f.reset();$('#dt').textContent=cur==null?'Add card':'Edit card';$('#del').style.display=cur==null?'none':'';
  if(cur!=null)for(const[k,v]of Object.entries(cards[cur]))if(f.elements[k])f.elements[k].value=v;dlg.showModal()}
-dlg.addEventListener('close',()=>{if(dlg.returnValue!=='ok')return;const o=Object.fromEntries(new FormData(f));if(cur==null)cards.push(o);else cards[cur]=o;save()});
+dlg.addEventListener('close',()=>{if(dlg.returnValue!=='ok')return;const o=Object.fromEntries(new FormData(f));if(cur==null)cards.push(o);else{const n={...cards[cur],...o};if(cards[cur].lastPaid&&!o.lastPaid){delete n.paidThrough;delete n.paidAt}cards[cur]=n}save()});
 function removeCard(){if(cur!=null&&confirm('Delete this card?')){cards.splice(cur,1);dlg.close();save()}}
-function markPaid(i){cards[i].lastPaid=new Date().toISOString().slice(0,10);save()}
+let payI=null;
+function markPaid(i){payI=i;const c=cards[i],d=nextDue(c),m=+c.min||0;
+ $('#pt').textContent=c.name;
+ $('#pinfo').textContent=`Balance ${money(c.balance)}`+(isPaid(c)?' · extra payment':d?` · payment due ${d.toLocaleDateString(undefined,{month:'short',day:'numeric'})}`:'');
+ $('#pmin').textContent=m?`Minimum payment (${money(m)})`:'Minimum payment (not set)';
+ const pf=$('#pf');pf.reset();pf.elements.kind[0].disabled=!m;pf.elements.kind[m?0:1].checked=true;$('#perr').textContent='';payKind();$('#pay').showModal()}
+function payKind(){const other=$('#pf').elements.kind.value==='other';$('#pamtw').style.display=other?'':'none'}
+function confirmPay(e){e.preventDefault();const pf=$('#pf'),c=cards[payI];
+ const amt=pf.elements.kind.value==='min'?+c.min:Math.round(parseFloat(pf.elements.amt.value)*100)/100;
+ if(!(amt>0)){$('#perr').textContent='Enter the amount you paid.';return}
+ const d=nextDue(c);
+ c.balance=(Math.max(0,Math.round(((+c.balance||0)-amt)*100))/100).toFixed(2);
+ if(d&&!isPaid(c)){c.paidThrough=iso(d)}
+ c.lastPaid=iso(new Date());c.paidAt=Date.now();$('#pay').close();save()}
 function openMenu(){menu.showModal()}
 function exp(){const b=new Blob([JSON.stringify(cards,null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='cardvault-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click()}
 function imp(el){const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(Array.isArray(d)&&d.every(x=>x&&typeof x==='object'&&!Array.isArray(x))&&(!cards.length||confirm('Replace all cards with this file?'))){cards=d;save();menu.close()}}catch(e){}};r.readAsText(el.files[0])}
